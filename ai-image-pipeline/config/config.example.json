@@ -1,0 +1,40 @@
+{
+  "root": "素材",
+  "layout": "nested",
+  "clothing_only": false,
+  "local_export": false,
+  "base_url": "https://api.88api.ai/v1",
+  "fallback_base_url": "https://88api.ai/v1",
+  "image_model": "gemini-3-pro-image",
+  "image_resolution": "2K",
+  "llm_model": "gemini-3.1-pro-preview",
+  "generation_mode": "one_shot",
+  "prompt_mode": "ai",
+  "qc_mode": "ai",
+  "auto_publish": false,
+  "prompt_version": "one_shot_v1",
+  "max_rounds": 2,
+  "concurrency": 4,
+  "daily_paid_call_limit": 0,
+  "scan_interval_seconds": 60,
+  "settle_seconds": 10,
+  "request_timeout_seconds": 600,
+  "max_one_shot_refs": 14,
+  "max_writer_refs": 9,
+  "max_qc_detail_images": 4,
+  "max_qc_face_images": 4,
+  "min_model_images": 1,
+  "min_whole_images": 1,
+  "min_detail_images": 4,
+  "min_clothing_images": 7,
+  "min_face_images": 4,
+  "ps_max_upload_mb": 25,
+  "review": {
+    "host": "0.0.0.0",
+    "port": 8788,
+    "token": ""
+  },
+  "test_mode": {
+    "force_qc_fail": false
+  }
+}

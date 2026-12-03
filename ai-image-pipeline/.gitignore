@@ -1,0 +1,10 @@
+run/
+run-flat/
+__pycache__/
+*.py[cod]
+.DS_Store
+config/config.json
+.venv/
+venv/
+*.log
+测试/

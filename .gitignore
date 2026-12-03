@@ -1,0 +1,4 @@
+run/
+config.json
+*.pyc
+__pycache__/
