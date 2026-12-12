@@ -72,32 +72,6 @@ class GenerateTest(unittest.TestCase):
             finally:
                 conn.close()
 
-    def test_generate_without_faces_when_skip_face(self):
-        with tempfile.TemporaryDirectory() as td:
-            cfg, conn, task, _ = self._setup(td)
-            conn.execute("UPDATE tasks SET face_paths='[]', face_path=NULL WHERE id=?", (task["id"],))
-            conn.commit()
-            task = conn.execute("SELECT * FROM tasks WHERE id=?", (task["id"],)).fetchone()
-            payload, _ = generate_prompts(conn, cfg, task, skip_face=True)
-            conn.execute(
-                "UPDATE tasks SET prompt_json=? WHERE id=?",
-                (json.dumps(payload, ensure_ascii=False), task["id"]),
-            )
-            conn.commit()
-            task = conn.execute("SELECT * FROM tasks WHERE id=?", (task["id"],)).fetchone()
-            try:
-                with patch(
-                    "app.generate.api88.paid_chat",
-                    return_value=api88.ApiResult(
-                        state="succeeded", image=make_solid_png(64, 64), ext="png"
-                    ),
-                ):
-                    ok, result, path = run_generate(conn, cfg, task)
-                self.assertTrue(ok, result.error)
-                self.assertTrue(path and path.exists())
-            finally:
-                conn.close()
-
 
 if __name__ == "__main__":
     unittest.main()

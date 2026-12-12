@@ -1,9 +1,11 @@
 run/
-run-flat/
+run-*/
 __pycache__/
 *.py[cod]
 .DS_Store
 config/config.json
+config/config.*.json
+!config/config.example.json
 .venv/
 venv/
 *.log

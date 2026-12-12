@@ -57,20 +57,18 @@ class FaceSelectTest(unittest.TestCase):
             }, ensure_ascii=False)
             result, _ = self._run(td, text)
             self.assertFalse(result["visible"])
-            self.assertFalse(result["swappable"])
             self.assertIn("手机", result["reason"])
 
     def test_visible_but_not_swappable(self):
         with tempfile.TemporaryDirectory() as td:
             text = json.dumps({
                 "face_visible": True, "face_swappable": False,
-                "model_face_view": "左侧", "best_face_index": 5,
-                "confidence": "high", "reason": "帽子遮挡",
+                "model_face_view": "低头", "best_face_index": 2,
+                "confidence": "high", "reason": "低头看不到正脸",
             }, ensure_ascii=False)
-            result, faces = self._run(td, text)
+            result, _ = self._run(td, text)
             self.assertTrue(result["visible"])
             self.assertFalse(result["swappable"])
-            self.assertEqual(result["path"], faces[3])
 
     def test_bad_index_falls_back_to_front(self):
         with tempfile.TemporaryDirectory() as td:

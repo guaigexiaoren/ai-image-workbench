@@ -25,7 +25,7 @@ MIME_BY_EXT = {
     ".gif": "image/gif",
 }
 
-IGNORE_DIR_NAMES = {"AI成片", "AI成品", "run", ".tmp", "@eaDir", "#recycle", "$RECYCLE.BIN", "人脸图"}
+IGNORE_DIR_NAMES = {"AI成品", "run", ".tmp", "@eaDir", "#recycle", "$RECYCLE.BIN", "人脸图"}
 IGNORE_FILE_SUFFIXES = (".part", ".crdownload", ".tmp", ".download", "~")
 
 

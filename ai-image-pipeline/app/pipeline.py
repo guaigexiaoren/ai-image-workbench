@@ -8,8 +8,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from . import api88, db
-from . import exporter
 from .config import Config
+from .deliver import deliver_task, save_generated_image
 from .faces import select_generation_face
 from .generate import run_generate
 from .models import (
@@ -47,8 +47,10 @@ def publish(
     final = Path(task["final_path"]) if task["final_path"] else None
     if not final or not final.exists():
         return None
-    if task["published_path"] and Path(task["published_path"]).exists():
-        return Path(task["published_path"])
+    if task["published_path"]:
+        existing = Path(task["published_path"])
+        if existing.exists() and existing.parent.name == "成功对比图":
+            return existing
 
     model_parent = Path(task["model_path"]).parent
     sku_dir = model_parent.parent if model_parent.name == "模特图" else model_parent
@@ -119,20 +121,7 @@ class Pipeline:
         conn.commit()
         if not ok:
             log.warning("状态迁移冲突 task=%s %s -> %s", task["id"], task["status"], to_status)
-            return False
-        if to_status in (QC_RUNNING, DONE, NEEDS_REVIEW):
-            self._export_after_commit(conn, task["id"], to_status)
-        return True
-
-    def _export_after_commit(self, conn, task_id: int, expected_status: str) -> None:
-        if not self.cfg.local_export:
-            return
-        try:
-            exporter.export_after_commit(
-                self.cfg, conn, task_id, expected_status=expected_status
-            )
-        except Exception:  # noqa: BLE001
-            log.exception("本地导出失败 task=%s，状态保持 %s", task_id, expected_status)
+        return ok
 
     def claim(self, conn):
         now = now_iso()
@@ -155,22 +144,34 @@ class Pipeline:
             return None
         return self._reload(conn, row["id"])
 
+    def _deliver(self, conn, task) -> None:
+        try:
+            deliver_task(self.cfg, conn, task)
+        except Exception as exc:  # noqa: BLE001
+            log.exception("写对比产物失败 task=%s", task["id"])
+            try:
+                db.add_alert(
+                    conn, "deliver_failed", project=task["project"], sku=task["sku"],
+                    task_id=task["id"], detail=str(exc)[:500],
+                )
+            except Exception:  # noqa: BLE001
+                pass
+
+    def _save_generated(self, conn, task, path) -> None:
+        try:
+            save_generated_image(self.cfg, conn, task, path)
+        except Exception as exc:  # noqa: BLE001
+            log.exception("生成图落盘失败 task=%s", task["id"])
+            try:
+                db.add_alert(
+                    conn, "deliver_failed", project=task["project"], sku=task["sku"],
+                    task_id=task["id"], detail=str(exc)[:500],
+                )
+            except Exception:  # noqa: BLE001
+                pass
+
     def _api_failure(self, conn, task, result: api88.ApiResult, stage_status: str) -> None:
         if result.state == "unknown":
-            # 质检失败时成品已经生成，保留图片转入人工复核，不要卡在计费不明。
-            if stage_status == QC_RUNNING:
-                db.add_alert(
-                    conn, "qc_unknown",
-                    project=task["project"], sku=task["sku"], task_id=task["id"],
-                    detail=result.error,
-                )
-                self._trans(
-                    conn, task, NEEDS_REVIEW,
-                    qc_overall="uncertain",
-                    last_error=f"质检接口异常，成品已生成，请人工复核：{result.error}",
-                    next_run_at=None,
-                )
-                return
             db.add_alert(
                 conn, "unknown_billing",
                 project=task["project"], sku=task["sku"], task_id=task["id"],
@@ -210,18 +211,19 @@ class Pipeline:
             status = task["status"]
 
         if status == PROMPT_RUNNING:
-            if self.cfg.clothing_only:
+            if self.cfg.no_face:
                 face = {
                     "visible": False, "swappable": False, "path": "", "view": "",
-                    "confidence": "", "reason": "只换衣服模式，不选人脸",
+                    "confidence": "", "reason": "无脸模式，不选人脸",
                     "warning": "", "result": None,
                 }
+                skip_face = True
             else:
                 face = select_generation_face(conn, self.cfg, task)
                 if face["result"] is not None and face["result"].state == "unknown":
                     self._api_failure(conn, task, face["result"], PROMPT_RUNNING)
                     return
-            skip_face = self.cfg.clothing_only or not face.get("swappable", face["visible"])
+                skip_face = not face.get("swappable", face["visible"])
             prompts, analysis = generate_prompts(
                 conn, self.cfg, task,
                 generation_face=None if skip_face else face["path"],
@@ -259,11 +261,7 @@ class Pipeline:
             if not ok:
                 self._api_failure(conn, task, result, GENERATE_RUNNING)
                 return
-            if self.cfg.local_export:
-                try:
-                    exporter.save_generated_image(self.cfg, task, path, conn)
-                except Exception:  # noqa: BLE001
-                    log.exception("生成后即时保存失败 task=%s", task["id"])
+            self._save_generated(conn, task, path)
             if not self._trans(
                 conn, task, QC_RUNNING, final_path=str(path), next_run_at=self._lease_until()
             ):
@@ -300,6 +298,7 @@ class Pipeline:
                         qc_json=qc_json, qc_overall="pass",
                         last_error=None, next_run_at=None,
                     )
+                self._deliver(conn, self._reload(conn, task["id"]))
                 return
 
             if overall == "fail" and task["attempt"] + 1 < self.cfg.max_rounds:
@@ -318,6 +317,7 @@ class Pipeline:
                 conn, task, NEEDS_REVIEW,
                 qc_json=qc_json, qc_overall=overall, next_run_at=None,
             )
+            self._deliver(conn, self._reload(conn, task["id"]))
 
     def fail_task(self, conn, task, error: str) -> None:
         if task["status"] in CLAIMABLE and task["status"] != REDO_QUEUED:
@@ -414,3 +414,9 @@ def recover_inflight(conn, cfg: Config) -> None:
             )
         except ValueError:
             pass
+        task = conn.execute("SELECT * FROM tasks WHERE id=?", (row["task_id"],)).fetchone()
+        if task:
+            try:
+                save_generated_image(cfg, conn, task, path)
+            except Exception:  # noqa: BLE001
+                log.exception("恢复生成图落盘失败 task=%s", row["task_id"])

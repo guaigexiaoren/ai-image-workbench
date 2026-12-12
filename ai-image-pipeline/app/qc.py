@@ -8,7 +8,7 @@ from . import api88
 from .config import Config
 from .oneshot import role_label, task_faces, task_roles
 from .prompts import QC_TAG, build_chat_body, read_prompt_file
-from .roles import DETAIL_PRIORITY, TOP
+from .roles import BOTTOM, TOP, balance_details
 from .util import best_aspect_ratio, image_size
 
 log = logging.getLogger(__name__)
@@ -101,16 +101,14 @@ def _qc_reference_items(cfg: Config, task, include_faces: bool = True) -> list[t
     overall.sort(key=lambda r: (0 if r.get("part") == TOP else 1,
                                 0 if r.get("role") == "正面" else 1,
                                 r.get("path", "")))
-    details.sort(key=lambda r: (DETAIL_PRIORITY.get(r.get("role"), 99),
-                                0 if r.get("part") == TOP else 1,
-                                r.get("path", "")))
+    detail_items = balance_details(details, cfg.max_qc_detail_images, [TOP, BOTTOM])
     faces = task_faces(task)[: cfg.max_qc_face_images]
     items: list[tuple[str, str, str]] = [
         (task["model_path"], "model", "模特原图（姿势/构图/背景/光线基准）")
     ]
     for r in overall:
         items.append((r["path"], "overall", role_label(r)))
-    for r in details[: cfg.max_qc_detail_images]:
+    for r in detail_items:
         items.append((r["path"], "detail", role_label(r)))
     if include_faces:
         for idx, path in enumerate(faces, start=1):

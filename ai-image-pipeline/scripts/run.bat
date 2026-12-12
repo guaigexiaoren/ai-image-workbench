@@ -11,5 +11,5 @@ if exist "%USERPROFILE%\.config\ai-image-pipeline\env" (
 if defined PYTHON (
   "%PYTHON%" -m app serve %*
 ) else (
-  py -3.13 -m app serve %*
+  py -3.11 -m app serve %*
 )

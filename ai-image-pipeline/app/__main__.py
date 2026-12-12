@@ -23,8 +23,9 @@ import threading
 import time
 from pathlib import Path
 
-from . import api88, db, exporter
+from . import api88, db
 from .config import Config, load_config
+from .deliver import deliver_tasks, deliver_task
 from .models import (
     ABANDONED, DONE, NEEDS_REVIEW, REDO_QUEUED, UNKNOWN_BILLING,
     transition,
@@ -296,6 +297,18 @@ def _load_task(conn, task_id: int):
     return conn.execute("SELECT * FROM tasks WHERE id=?", (task_id,)).fetchone()
 
 
+def cmd_deliver(cfg: Config, projects: list[str] | None, force: bool, dry_run: bool) -> int:
+    db.init_db(cfg)
+    conn = db.connect(cfg)
+    try:
+        summary = deliver_tasks(cfg, conn, projects=projects, force=force, dry_run=dry_run)
+        conn.commit()
+    finally:
+        conn.close()
+    print("写入汇总:", json.dumps(summary, ensure_ascii=False))
+    return 0
+
+
 def cmd_task(cfg: Config, args) -> int:
     db.init_db(cfg)
     conn = db.connect(cfg)
@@ -377,11 +390,17 @@ def cmd_task(cfg: Config, args) -> int:
             print(f"未知操作: {args.action}")
             return 1
 
-        conn.commit()
         if ok and args.action == "approve":
-            exporter.export_after_commit(
-                cfg, conn, task["id"], expected_status=DONE
-            )
+            updated = conn.execute("SELECT * FROM tasks WHERE id=?", (task["id"],)).fetchone()
+            try:
+                deliver_task(cfg, conn, updated, force=True, approved_by="cli")
+            except Exception as exc:  # noqa: BLE001
+                logging.getLogger(__name__).exception("刷新审核图失败 task=%s", task["id"])
+                db.add_alert(
+                    conn, "deliver_failed", project=task["project"], sku=task["sku"],
+                    task_id=task["id"], detail=str(exc)[:500],
+                )
+        conn.commit()
         print("OK" if ok else "状态已变化，未执行")
         return 0 if ok else 1
     finally:
@@ -405,6 +424,11 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("serve")
     sub.add_parser("review")
     sub.add_parser("report")
+
+    deliver = sub.add_parser("deliver")
+    deliver.add_argument("--project", action="append", default=None)
+    deliver.add_argument("--force", action="store_true")
+    deliver.add_argument("--dry-run", action="store_true")
 
     task = sub.add_parser("task")
     task.add_argument("action", choices=["list", "show", "retry", "approve", "abandon"])
@@ -432,6 +456,8 @@ def main(argv=None) -> int:
         return cmd_once(cfg, args.limit)
     if args.command == "serve":
         return cmd_serve(cfg)
+    if args.command == "deliver":
+        return cmd_deliver(cfg, args.project, args.force, args.dry_run)
     if args.command == "review":
         return cmd_review_only(cfg)
     if args.command == "report":

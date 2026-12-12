@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from .roles import BOTTOM, DETAIL_PRIORITY, ITEM, SET, TOP
+from .roles import BOTTOM, SET, TOP, balance_details
 
 
 def _json(value, default):
@@ -38,8 +38,6 @@ def front_face(faces: list[str]) -> str:
 
 def role_label(item: dict) -> str:
     part = item.get("part") or ""
-    if part == ITEM:
-        part = ""
     role = item.get("role") or ""
     if item.get("group") == "整体":
         if role in ("正面", "背面") and part:
@@ -57,7 +55,7 @@ def build_reference_plan(cfg, task, generation_face: str | None = None,
 
     生成只带 1 张与模特头部角度最接近的人脸；4 张以上人脸容易让模型
     把人物转成正面、改姿势。其余人脸留给质检比对。
-    下装无脸模式（skip_face=True）不带人脸，只带底图和服装参考。
+    无脸模式（skip_face=True）不带人脸，只带底图和服装参考。
     """
     roles = task_roles(task)
     faces = task_faces(task)
@@ -83,7 +81,7 @@ def build_reference_plan(cfg, task, generation_face: str | None = None,
 
     parts = [TOP, BOTTOM]
     if not any(overall.get(p) or details.get(p) for p in parts):
-        parts = sorted(set(overall) | set(details)) or [""]
+        parts = [""]
 
     ordered: list[dict] = []
     extra_overall: list[dict] = []
@@ -105,14 +103,7 @@ def build_reference_plan(cfg, task, generation_face: str | None = None,
         buckets = []
         for part in parts:
             buckets.extend(details.get(part, []))
-        buckets.sort(
-            key=lambda x: (
-                DETAIL_PRIORITY.get(x.get("role"), 99),
-                0 if x.get("part") == TOP else 1,
-                x.get("path", ""),
-            )
-        )
-        detail_items = buckets[:remaining]
+        detail_items = balance_details(buckets, remaining, parts)
 
     plan: list[dict] = [
         {
@@ -207,15 +198,6 @@ def build_one_shot_prompt(task, plan: list[dict], analysis: dict,
             "上装、鞋、包、配饰、手持物品全部保留图1原样。"
         )
         keep_line = "图1 原来的下装不再出现；上装、鞋、包、配饰、手持物品保持不变。"
-    elif task_type == ITEM:
-        task_line = (
-            "将[图1]中人物身上与图3 及之后的服装参考图对应的那一件衣服"
-            "（上装或下装，以参考图为准）替换成参考图中的服装；"
-            "另一件衣物、鞋、包、配饰、手持物品全部保留图1原样。"
-        )
-        keep_line = (
-            "图1 原来的那件衣服不再出现；另一件衣物、鞋、包、配饰、手持物品保持不变。"
-        )
     else:
         task_line = (
             "将[图1]中人物的上装和下装一起改为图3 及之后的服装参考图中的对应服装；"
@@ -263,20 +245,6 @@ def build_one_shot_prompt(task, plan: list[dict], analysis: dict,
             no_bottom_kw = bottom_kw or "以下装整体图为准"
             no_top_len = "保持图1原样"
             no_bottom_len = bottom_len or "以下装整体图比例为准，不自行改短/加长"
-        elif task_type == ITEM:
-            no_face_task = (
-                "将[图1]中人物身上与图2 及之后的服装参考图对应的那一件衣服"
-                "（上装或下装，以参考图为准）替换成参考图中的服装；"
-                "另一件衣物、鞋、包、配饰、手持物品全部保留图1原样。"
-            )
-            no_face_keep = (
-                "图1 原来的那件衣服不再出现；另一件衣物、鞋、包、配饰、手持物品保持不变。"
-            )
-            no_face_label = "目标服装（上装或下装，以参考图为准）"
-            no_top_kw = top_kw or "参考图为上装时以上装整体图为准；否则保持图1原样"
-            no_bottom_kw = bottom_kw or "参考图为下装时以下装整体图为准；否则保持图1原样"
-            no_top_len = top_len or "参考图为上装时以上装整体图比例为准；否则保持图1原样"
-            no_bottom_len = bottom_len or "参考图为下装时以下装整体图比例为准；否则保持图1原样"
         else:
             no_face_task = (
                 "将[图1]中人物的上装和下装一起改为图2 及之后的服装参考图中的对应服装；"
@@ -300,8 +268,6 @@ def build_one_shot_prompt(task, plan: list[dict], analysis: dict,
 - 保持图1的姿势、身材比例、机位、构图、背景、光线不变。
 - 本次不需要换脸：图1 原来的人物、脸、发型、表情保持原样；如果脸被遮挡、背对镜头或不在画面内，保持原样，不要补画、替换或生成新脸。
 - 只替换{no_face_label}；其余衣物、鞋、包、配饰、手持物品保持不变。
-- 图1 中的项链、耳环、手表、手链、戒指、眼镜、帽子、包、鞋、手持物品必须原样保留；不得移除、替换、改色或新增。
-- 原图有项链时，项链必须继续戴在脖子上、位于新衣服领口外侧并清晰可见；不得被新领口遮住、藏进衣服里或删除。
 - 只对服装区域做局部替换：图1 的人物姿势、身体轮廓、四肢、手、腿、脚、头部位置、构图、裁切必须逐项保持；不得重绘或改变人体结构。
 
 # 服装关键词（必须逐项还原）

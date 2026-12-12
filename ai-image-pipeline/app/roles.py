@@ -9,7 +9,6 @@ from .util import is_ignored, list_images, natural_key
 TOP = "上装"
 BOTTOM = "下装"
 SET = "套装"
-ITEM = "单品"
 TASK_TYPES = (TOP, BOTTOM, SET)
 
 FACE_DIR = "人脸图"
@@ -20,7 +19,12 @@ DETAIL_DIR = "细节"
 AI_DIR = "AI成品"
 PAUSE_FILE = "_暂缓.txt"
 
-DETAIL_ROLES = ("领口", "袖口", "口袋", "拉链", "纽扣", "下摆", "图案", "面料")
+DETAIL_ROLES = (
+    "领口", "门襟", "袖口", "下摆", "肩部",
+    "腰头", "裤脚", "裆部", "侧缝", "后袋",
+    "口袋", "拉链", "纽扣", "图案", "走线", "面料",
+)
+DETAIL_ALIASES = {"裤头": "腰头"}
 DETAIL_PRIORITY = {name: i for i, name in enumerate(DETAIL_ROLES)}
 
 
@@ -57,11 +61,6 @@ def _scan_part(base: Path, task_type: str, part: str) -> tuple[list[RoleImage], 
     for idx, path in enumerate(list_images(whole_dir), start=1):
         roles.append(RoleImage(task_type, part, "整体", _whole_role(path, idx), str(path)))
 
-    # 兼容没有分类子目录的简单货号：衣服图根目录的图片按整体图处理。
-    if not roles:
-        for idx, path in enumerate(list_images(base), start=1):
-            roles.append(RoleImage(task_type, part, "整体", _whole_role(path, idx), str(path)))
-
     detail_root = base / DETAIL_DIR
     if detail_root.is_dir():
         # 细节根目录下直接放的图片：不丢，标为“其他”
@@ -70,12 +69,38 @@ def _scan_part(base: Path, task_type: str, part: str) -> tuple[list[RoleImage], 
         for child in sorted(detail_root.iterdir(), key=lambda p: natural_key(p.name)):
             if not child.is_dir() or is_ignored(child.name):
                 continue
-            if child.name not in DETAIL_ROLES:
+            role = DETAIL_ALIASES.get(child.name, child.name)
+            if role not in DETAIL_ROLES:
                 unknown.append(child.name)
                 continue
             for path in list_images(child):
-                roles.append(RoleImage(task_type, part, "细节", child.name, str(path)))
+                roles.append(RoleImage(task_type, part, "细节", role, str(path)))
     return roles, unknown
+
+
+def balance_details(details: list[dict], limit: int, parts: list[str]) -> list[dict]:
+    """按 part 轮询取细节，避免套装的某一边被另一边挤掉。"""
+    if limit <= 0:
+        return []
+    groups: dict[str, list[dict]] = {}
+    for item in details:
+        groups.setdefault(item.get("part") or "", []).append(item)
+    for items in groups.values():
+        items.sort(key=lambda r: (DETAIL_PRIORITY.get(r.get("role"), 99), r.get("path", "")))
+    order = [p for p in parts if groups.get(p)]
+    order += [p for p in groups if p not in order]
+    picked: list[dict] = []
+    while len(picked) < limit:
+        progressed = False
+        for part in order:
+            if groups[part]:
+                picked.append(groups[part].pop(0))
+                progressed = True
+                if len(picked) >= limit:
+                    break
+        if not progressed:
+            break
+    return picked
 
 
 def scan_roles(sku_dir: Path, task_type: str) -> tuple[list[RoleImage], list[str]]:
@@ -117,10 +142,7 @@ def counts(roles: list[RoleImage]) -> dict:
     return {"whole": whole, "detail": detail, "total": len(roles)}
 
 
-def check_counts(
-    cfg, roles: list[RoleImage], model_count: int, face_count: int,
-    clothing_only: bool = False,
-) -> list[str]:
+def check_counts(cfg, roles: list[RoleImage], model_count: int, face_count: int) -> list[str]:
     """返回不足项；空列表表示可以开始。"""
     c = counts(roles)
     errors: list[str] = []
@@ -132,7 +154,7 @@ def check_counts(
         errors.append("detail_too_few")
     if c["total"] < cfg.min_clothing_images:
         errors.append("clothing_too_few")
-    if not clothing_only and face_count < cfg.min_face_images:
+    if not getattr(cfg, "no_face", False) and face_count < cfg.min_face_images:
         errors.append("face_too_few")
     return errors
 

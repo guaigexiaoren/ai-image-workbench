@@ -1,8 +1,11 @@
 # AI 换图流水线（一次生成版）
 
-把「衣服图 + 模特图 + 人脸图」一次生成：换脸、换衣、保留背景，一次图片调用完成，再按 8 项质检，合格后写入 `货号/AI成品/`，不合格进局域网审核台人工处理。
+把「衣服图 + 模特图 + 人脸图」一次生成：换脸、换衣、保留背景，一次图片调用完成，再按 8 项质检，合格后写入 `货号/AI成品/成功对比图/`，不合格进 `货号/AI成品/人工审核/` 或局域网审核台人工处理。
 
 > 旧的两段式（先试衣、再换脸）已删除。旧任务已备份到 `run/archive/`，线上库已清空。
+>
+> 项目全貌、状态机、排错和验收记录见 [项目文档.md](项目文档.md)。
+> 开发/运维硬约束见 [项目规范.md](项目规范.md)。
 
 ## 1. 素材目录
 
@@ -22,18 +25,23 @@
 │       │   │   └── 背面.jpg
 │       │   └── 细节/
 │       │       ├── 领口/
+│       │       ├── 门襟/
 │       │       ├── 袖口/
+│       │       ├── 下摆/
+│       │       ├── 肩部/
 │       │       ├── 口袋/
 │       │       ├── 拉链/
 │       │       ├── 纽扣/
-│       │       ├── 下摆/
 │       │       ├── 图案/
+│       │       ├── 走线/
 │       │       └── 面料/
 │       ├── 模特图/               # 放几张跑几张；不跑的放 备选/
-│       └── AI成品/               # 程序自动创建
+│       └── AI成品/
+│           ├── 成功对比图/        # <模特名>_AI.jpg + <模特名>_对比.jpg
+│           └── 人工审核/          # <模特名>_AI.jpg + <模特名>_对比.jpg
 ├── 下装/
 │   └── 货号A/
-│       ├── 衣服图/{整体,细节/角色}
+│       ├── 衣服图/{整体,细节/{腰头,裤脚,裆部,侧缝,后袋,口袋,拉链,纽扣,图案,走线,面料}}
 │       ├── 模特图/
 │       └── AI成品/
 ├── 套装/
@@ -48,31 +56,10 @@
 
 规则：
 - `上装/货号A`、`下装/货号A`、`套装/货号A` 是三个独立任务组；同一货号出现在多个类型里就分别跑。
-- `模特图/` 顶层每张图建一个任务；`模特图/备选/`、`模特图/已跑/` 子目录忽略。
-- `衣服图/整体/` 里可放真人上身效果图，建议至少 1 张并裁掉头部；有头原图放 `整体/原图有头/`（不扫描）。
-- 项目 `人脸图/` 放真实照片；AI 补充角度放 `人脸图/AI角度/`，扫描时排在真实照片之后。
-- 人脸被手机/帽子/头发遮挡、背对镜头或只有下半身时，自动跳过换脸，只换衣服（上装/下装/套装通用）。
-- 细节目录只认：`领口/袖口/口袋/拉链/纽扣/下摆/图案/面料`；未知目录告警并忽略。
+- `模特图/` 顶层每张图建一个任务；`模特图/备选/` 子目录忽略。
+- 细节目录只认 16 个：`领口/门襟/袖口/下摆/肩部/腰头/裤脚/裆部/侧缝/后袋/口袋/拉链/纽扣/图案/走线/面料`；`裤头` 会自动归到 `腰头`。未知目录告警并忽略。
 - 文件名不限，按自然序；关键图用数字前缀靠前。
 - 成品写在任务组自己的 `AI成品/`。
-
-### 平铺目录 / 只换衣服模式
-
-当前桌面素材使用 `运营/日期/货号/衣服图|模特图`，没有项目级 `人脸图/`，也不需要上装/下装分类目录。`config/config.json` 打开：
-
-```json
-{
-  "layout": "flat",
-  "clothing_only": true,
-  "min_detail_images": 0,
-  "min_clothing_images": 1
-}
-```
-
-- `layout=flat`：递归查找所有 `衣服图`，任务类型记为 `单品`。
-- `clothing_only=true`：跳过选脸和换脸，只把参考图里的那件衣服（上装或下装）换到模特身上；质检使用 7 项无脸标准。
-- 衣服图可以放在 `衣服图/整体`、`衣服图/细节/<角色>`，也可以直接放 `衣服图` 根目录；根目录图片按整体图处理。
-- 模特图放几张就生成几个任务；`模特图/备选` 等子目录不扫描。
 
 ### 自动开始的数量阈值
 
@@ -80,25 +67,26 @@
 |---|---|
 | `模特图/` 顶层图片 | ≥1 |
 | `衣服图/整体/` | ≥1 |
-| `衣服图/细节/` 合计 | ≥2（当前配置；建议 ≥4） |
-| `衣服图/整体+细节` 合计 | ≥6（当前配置；建议 ≥7） |
+| `衣服图/细节/` 合计 | ≥2 |
+| `衣服图/整体+细节` 合计 | ≥6 |
 | 项目 `人脸图/` | ≥4 |
 
 - 达到阈值：扫描直接建任务，worker 自动开始。
 - 不达标：只告警，不建任务（`clothing_too_few` / `detail_too_few` / `face_too_few` / `model_missing`）。
+- 想暂停某个货号：放一个 `_暂缓.txt`，扫描跳过。
 
 ## 2. 环境与依赖
 
 - macOS 12+ 或 Windows 10/11
-- Python 3.13
-- 无必需第三方依赖。图片缩放顺序：Pillow（可选）→ macOS `sips` → Windows PowerShell `System.Drawing`；宽高读取用纯 Python，优先不依赖外部命令。
+- Python 3.11
+- 图片缩放顺序：Pillow → macOS `sips` → Windows PowerShell `System.Drawing`；宽高读取用纯 Python。生成四格审核图需要 Pillow，`pyproject.toml` 已声明 `pillow>=13.0.0`。
 - 不改 `.env` / `requirements.txt`
 
 ### Windows 安装
 
-1. 安装 Python 3.13（python.org 安装包，勾选 Add Python to PATH），确认：
+1. 安装 Python 3.11（python.org 安装包，勾选 Add Python to PATH），确认：
    ```bat
-   py -3.13 --version
+   py -3.11 --version
    ```
 2. 复制配置并改素材根目录：
    ```bat
@@ -112,8 +100,8 @@
    ```
 4. 自检并启动：
    ```bat
-   py -3.13 -m app doctor
-   py -3.13 -m app scan
+   py -3.11 -m app doctor
+   py -3.11 -m app scan
    .\scripts\run.ps1
    ```
    如果 PowerShell 提示禁止运行脚本，用：
@@ -124,7 +112,7 @@
 
 Windows 默认用 PowerShell 缩放图片；不装 Pillow 也能跑。素材多、图片大时，可选安装 Pillow 提速：
 ```bat
-py -3.13 -m pip install Pillow
+py -3.11 -m pip install Pillow
 ```
 
 ## 3. 配置
@@ -135,11 +123,13 @@ py -3.13 -m pip install Pillow
 {
   "root": "素材",
   "image_model": "gemini-3-pro-image",
+  "watermark_model": "gemini-nano-banana-2.1",
   "image_resolution": "2K",
-  "llm_model": "gemini-3.1-pro-preview",
+  "llm_model": "gemini-3.8-flash",
   "generation_mode": "one_shot",
   "auto_publish": false,
-  "max_rounds": 1,
+  "nas_dir": "",
+  "max_rounds": 2,
   "max_one_shot_refs": 14,
   "max_writer_refs": 9,
   "max_qc_detail_images": 4,
@@ -152,7 +142,7 @@ py -3.13 -m pip install Pillow
 ```
 
 - `auto_publish=false`：质检通过也进待复核，人工确认后才发布（第一版为了准确率，默认关闭自动发布）。
-- `local_export=true`：任务生成成功后立即把图写入本地；通过写 `AI成品/` 并生成 `成功对比图/`，失败或待定写 `AI成品/人工审核/` 并标注问题。
+- `nas_dir`：可选。为空时只写本地；设置后按素材相对路径把 `AI成品/成功对比图/`、`AI成品/人工审核/` 镜像到 NAS。
 - 密钥只从环境变量 `API88_KEY` 读取，推荐放 `~/.config/ai-image-pipeline/env`。
 
 ## 4. 命令
@@ -161,32 +151,36 @@ py -3.13 -m pip install Pillow
 cd ai-image-pipeline
 
 # 初始化数据库
-py -3.13 -m app init-db
+/opt/homebrew/bin/python3.11 -m app init-db
 
 # 环境自检
-py -3.13 -m app doctor
+/opt/homebrew/bin/python3.11 -m app doctor
 
 # 只扫描（不产生费用），看任务配对和告警
-py -3.13 -m app scan
+/opt/homebrew/bin/python3.11 -m app scan
 
 # 手动跑 1 个任务
-py -3.13 -m app once --limit 1
+/opt/homebrew/bin/python3.11 -m app once --limit 1
 
 # 启动完整服务：扫描 + 出图 + 审核台
 ./scripts/run.sh
 
 # 只启动审核台，不跑任务
-py -3.13 -m app review
+/opt/homebrew/bin/python3.11 -m app review
 
 # 报告
-py -3.13 -m app report
+/opt/homebrew/bin/python3.11 -m app report
+
+# 回填对比图和 AI成品（可按项目过滤；--dry-run 只打印）
+/opt/homebrew/bin/python3.11 -m app deliver --project 浪清 --force
+/opt/homebrew/bin/python3.11 -m app deliver --dry-run
 
 # 单任务
-py -3.13 -m app task list
-py -3.13 -m app task show 1
-py -3.13 -m app task approve 1
-py -3.13 -m app task retry 1 --from generate --note "领口要包边"
-py -3.13 -m app task abandon 1
+/opt/homebrew/bin/python3.11 -m app task list
+/opt/homebrew/bin/python3.11 -m app task show 1
+/opt/homebrew/bin/python3.11 -m app task approve 1
+/opt/homebrew/bin/python3.11 -m app task retry 1 --from generate --note "领口要包边"
+/opt/homebrew/bin/python3.11 -m app task abandon 1
 ```
 
 审核台地址启动后打印，token 在 `run/review_token.txt`。
@@ -195,12 +189,13 @@ py -3.13 -m app task abandon 1
 
 1. **扫描**：按上表数量阈值检查每个任务组；达标才建任务。
 2. **服装分析**：视觉模型看衣服整体+细节（最多 9 张），输出版型/面料/长度/细节关键词。
-3. **选脸**：先做一次文本视觉调用，判断模特图里的脸是否可见、是否适合高保真换脸，再从项目人脸图里选角度最接近的 1 张。脸被手机/帽子/头发大面积遮挡、后脑勺、背面或判断不适合换脸时，自动跳过换脸，只换衣服，不再进待复核。
+3. **选脸**：先做一次文本视觉调用，判断模特图里的脸是否可见、朝向哪边，再从项目人脸图里选角度最接近的 1 张。脸被手机/帽子/头发完全挡住、后脑勺、背面，直接进待复核，不产生图片费用。
 4. **一次生成**：`模特底图 + 选中的 1 张人脸 + 服装整体/细节`，一次图片调用。参考图顺序：模特底图（图1） → 目标人脸（图2） → 服装整体 → 细节；14 张预算不够时丢细节，不丢底图和人脸。只带 1 张生成人脸是为了不让 4 张不同角度把人物“拉正”、改姿势；其余人脸仍用于质检。
-5. **质检**：正常换脸 8 项（含 `face_identity`）；无脸模式 7 项，不要求露脸。并做比例硬校验（成品 vs 模特图标准画幅）。
-6. **通过**：`auto_publish=true` 直接写 `货号/AI成品/`；默认 `false` 先进待复核，人工通过后发布。
-7. **不合格**：当前测试配置 `max_rounds=1`，直接进待复核，不自动再生成；需要重试时在审核台手动点“重新生成”（会产生一次付费调用）。
+5. **质检**：8 项（含 `face_identity`），并做比例硬校验（成品 vs 模特图标准画幅）。
+6. **通过**：`auto_publish=true` 直接写 `货号/AI成品/成功对比图/`；默认 `false` 先进待复核，人工通过后发布。
+7. **不合格**：失败原因写回一次生成提示词，最多重跑 1 次（`max_rounds=2`）；仍不合格进待复核。
 8. **付费安全**：每次付费请求先写 `api_calls(prepared→sent)`；超时/断连/5xx/解析失败记为 `unknown`，任务转 `UNKNOWN_BILLING`，**绝不自动重发**。
+9. **对比产物**：生成成功就立即保存 `<模特名>_AI.jpg`（先放 `AI成品/人工审核/`），QC 后补四格 `<模特名>_对比.jpg`（本次人脸 / 衣服正面 / 模特原图 / AI 成品）。pass/manual_pass 两张图进 `AI成品/成功对比图/`；fail/uncertain 两张图进 `AI成品/人工审核/`。失败红框+问题说明，通过绿色，待定黄色。人工通过后两张图会自动移到成功对比图并刷新为绿色。
 
 ## 6. 审核台
 
@@ -213,24 +208,24 @@ py -3.13 -m app task abandon 1
 
 ```bash
 # 终端1：生成测试素材（新结构）
-py -3.13 tests/fixtures/make_fixtures.py --root /tmp/aiimg_mock
+/opt/homebrew/bin/python3.11 tests/fixtures/make_fixtures.py --root /tmp/aiimg_mock
 
 # 终端2：启动假 API
-py -3.13 scripts/mock_api.py --port 8899 --mode normal
+/opt/homebrew/bin/python3.11 scripts/mock_api.py --port 8899 --mode normal
 
 # 终端3：临时配置 root 指向 /tmp/aiimg_mock、base_url 指向 127.0.0.1:8899
 export API88_KEY=mock
-py -3.13 -m app once --limit 1
+/opt/homebrew/bin/python3.11 -m app once --limit 1
 ```
 
 mock 模式：`normal` / `fail500` / `empty` / `timeout` / `qcfail` / `promptfail`。
 
-Windows 把临时目录换成 `%TEMP%\aiimg_mock`。
+Windows 把上面的 `/opt/homebrew/bin/python3.11` 换成 `py -3.11`，临时目录换成 `%TEMP%\aiimg_mock`。
 
 ## 8. 测试
 
 ```bash
-py -3.13 -m unittest discover -s tests -v
+/opt/homebrew/bin/python3.11 -m unittest discover -s tests -v
 ```
 
 覆盖：角色目录扫描、上下装/套装任务组、数量阈值、任务键 v3、选脸与参考图顺序、14 张预算、服装分析、质检反馈、发布路径、状态机。

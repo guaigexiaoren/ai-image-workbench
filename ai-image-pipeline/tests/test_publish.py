@@ -37,10 +37,7 @@ class PublishTest(unittest.TestCase):
 
                 out = publish(cfg, task)
                 self.assertIsNotNone(out)
-                self.assertEqual(
-                    out.parent,
-                    root / "项目A" / "上装" / "货号1" / "AI成品" / "成功对比图",
-                )
+                self.assertEqual(out.parent, root / "项目A" / "上装" / "货号1" / "AI成品" / "成功对比图")
                 self.assertEqual(out.name, "01_AI.png")
 
                 sidecar = cfg.run_dir / "published" / "项目A" / "上装" / "货号1" / "01_AI.json"

@@ -8,8 +8,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import db, exporter
+from . import db
 from .config import Config
+from .deliver import deliver_task
 from .models import (
     ABANDONED, DONE, GENERATE_RUNNING, NEEDS_REVIEW, PENDING, PROMPT_RUNNING,
     QC_RUNNING, REDO_QUEUED, UNKNOWN_BILLING, transition,
@@ -378,11 +379,17 @@ class ReviewHandler(BaseHTTPRequestHandler):
                 "VALUES(?,?,?,?,?,?,?)",
                 (task["id"], action, note, "web", status, to_status, now_iso()),
             )
+            if action == "approve":
+                updated = conn.execute("SELECT * FROM tasks WHERE id=?", (task_id,)).fetchone()
+                try:
+                    deliver_task(self.cfg, conn, updated, force=True, approved_by="web")
+                except Exception as exc:  # noqa: BLE001
+                    log.exception("刷新审核图失败 task=%s", task_id)
+                    db.add_alert(
+                        conn, "deliver_failed", project=task["project"], sku=task["sku"],
+                        task_id=task_id, detail=str(exc)[:500],
+                    )
             conn.commit()
-            if action == "approve" and to_status == DONE:
-                exporter.export_after_commit(
-                    self.cfg, conn, task["id"], expected_status=DONE
-                )
             return self._json(200, {"ok": True, "status": to_status})
         finally:
             conn.close()

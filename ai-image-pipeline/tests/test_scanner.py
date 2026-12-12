@@ -6,7 +6,7 @@ from pathlib import Path
 from helpers import build_demo_tree, build_role_tree, build_set_tree, make_cfg, write_png
 
 from app import db
-from app.roles import BOTTOM, ITEM, SET, TOP
+from app.roles import BOTTOM, SET, TOP
 from app.scanner import scan_once
 
 
@@ -123,52 +123,6 @@ class ScannerTest(unittest.TestCase):
                 (root / "项目A" / TOP / "货号1" / "_暂缓.txt").write_text("暂缓", encoding="utf-8")
                 summary = scan_once(cfg, conn)
                 self.assertEqual(summary["created"], 0)
-            finally:
-                conn.close()
-
-    def test_flat_clothing_only_without_faces(self):
-        with tempfile.TemporaryDirectory() as td:
-            base = Path(td)
-            root = base / "素材"
-            sku_dir = root / "丽霞" / "11.25" / "D27711"
-            write_png(sku_dir / "衣服图" / "整体" / "01.png")
-            write_png(sku_dir / "模特图" / "01.png")
-            cfg = make_cfg(
-                base, root, layout="flat", clothing_only=True,
-                min_detail_images=0, min_clothing_images=1,
-            )
-            db.init_db(cfg)
-            conn = db.connect(cfg)
-            try:
-                summary = scan_once(cfg, conn)
-                self.assertEqual(summary["created"], 1)
-                row = conn.execute("SELECT * FROM tasks LIMIT 1").fetchone()
-                self.assertEqual(row["task_type"], ITEM)
-                self.assertEqual(json.loads(row["face_paths"]), [])
-                self.assertIsNone(row["face_path"])
-            finally:
-                conn.close()
-
-    def test_flat_accepts_garment_files_without_role_dirs(self):
-        with tempfile.TemporaryDirectory() as td:
-            base = Path(td)
-            root = base / "素材"
-            sku_dir = root / "丽霞" / "11.25" / "D27711"
-            write_png(sku_dir / "衣服图" / "衣服.png")
-            write_png(sku_dir / "模特图" / "01.png")
-            cfg = make_cfg(
-                base, root, layout="flat", clothing_only=True,
-                min_detail_images=0, min_clothing_images=1,
-            )
-            db.init_db(cfg)
-            conn = db.connect(cfg)
-            try:
-                summary = scan_once(cfg, conn)
-                self.assertEqual(summary["created"], 1)
-                row = conn.execute("SELECT * FROM tasks LIMIT 1").fetchone()
-                roles = json.loads(row["clothing_roles"])
-                self.assertEqual(len(roles), 1)
-                self.assertEqual(roles[0]["group"], "整体")
             finally:
                 conn.close()
 

@@ -14,5 +14,5 @@ if (Test-Path $envFile) {
 if ($env:PYTHON) {
     & $env:PYTHON -m app serve @args
 } else {
-    py -3.13 -m app serve @args
+    py -3.11 -m app serve @args
 }

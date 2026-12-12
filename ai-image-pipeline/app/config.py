@@ -39,11 +39,10 @@ class Config:
     prompt_dir: Path
     web_dir: Path
     api_key: str
-    layout: str = "nested"
-    clothing_only: bool = False
-    local_export: bool = False
+    no_face: bool = False
     auto_publish: bool = False
     prompt_version: str = "one_shot_v1"
+    watermark_model: str = "gemini-nano-banana-2.1"
     daily_paid_call_limit: int = 0
     max_one_shot_refs: int = 14
     max_writer_refs: int = 9
@@ -55,6 +54,7 @@ class Config:
     min_clothing_images: int = 7
     min_face_images: int = 4
     ps_max_upload_mb: int = 25
+    nas_dir: str = ""
 
     def ensure_dirs(self) -> None:
         for d in (self.run_dir, self.artifacts_dir, self.cache_dir, self.logs_dir):
@@ -119,11 +119,13 @@ def load_config(path: str | os.PathLike | None = None) -> Config:
         prompt_dir=PROJECT_ROOT / "config" / "prompts",
         web_dir=PROJECT_ROOT / "app" / "web",
         api_key=os.environ.get("API88_KEY", "").strip(),
-        layout=str(raw.get("layout", "nested")),
-        clothing_only=bool(raw.get("clothing_only", False)),
-        local_export=bool(raw.get("local_export", False)),
+        no_face=bool(raw.get("no_face", False)),
         auto_publish=bool(raw.get("auto_publish", False)),
         prompt_version=str(raw.get("prompt_version", "one_shot_v1")),
+        watermark_model=(
+            str(raw.get("watermark_model", "gemini-nano-banana-2.1")).strip()
+            or "gemini-nano-banana-2.1"
+        ),
         daily_paid_call_limit=max(0, int(raw.get("daily_paid_call_limit", 0))),
         max_one_shot_refs=max(1, int(raw.get("max_one_shot_refs", 14))),
         max_writer_refs=max(1, int(raw.get("max_writer_refs", 9))),
@@ -135,6 +137,7 @@ def load_config(path: str | os.PathLike | None = None) -> Config:
         min_clothing_images=max(0, int(raw.get("min_clothing_images", 7))),
         min_face_images=max(0, int(raw.get("min_face_images", 4))),
         ps_max_upload_mb=max(1, int(raw.get("ps_max_upload_mb", 25))),
+        nas_dir=str(raw.get("nas_dir", "")).strip(),
     )
     cfg.ensure_dirs()
     return cfg
